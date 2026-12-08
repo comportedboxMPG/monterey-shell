@@ -32,7 +32,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name }}-${{ github.ref }}-${{ inputs.release_tag }}
   cancel-in-progress: true
 
 env:

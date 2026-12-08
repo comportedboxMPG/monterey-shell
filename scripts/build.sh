@@ -117,6 +117,16 @@ COMMON_CONFIGURE=(
   --disable-mem-scramble
 )
 
+# Parallel make, with a serial retry: Bash's makefiles can race under -j with
+# older GNU make (e.g. Apple's make 3.81).
+run_make() {
+  if ! make -j"$JOBS" bash > "$STAGE/make.log" 2>&1; then
+    log "parallel make failed; retrying serially"
+    make bash >> "$STAGE/make.log" 2>&1 \
+      || { tail -60 "$STAGE/make.log"; die "make failed (log: $STAGE/make.log)"; }
+  fi
+}
+
 build_android() {
   select_abi "${1:-arm64-v8a}"
   STAGE="$STAGE_BASE/android-$ABI"
@@ -148,8 +158,7 @@ build_android() {
     || { tail -30 "$STAGE/configure.log"; die "configure failed (log: $STAGE/configure.log)"; }
 
   log "compiling ($JOBS jobs)"
-  make -j"$JOBS" bash > "$STAGE/make.log" 2>&1 \
-    || { grep -E 'error|Error' "$STAGE/make.log" | head -40; die "make failed (log: $STAGE/make.log)"; }
+  run_make
 
   mkdir -p "$ROOT/dist/$ABI"
   "$tc/bin/llvm-strip" --strip-all -o "$ROOT/dist/$ABI/monterey" bash
@@ -166,8 +175,7 @@ build_host() {
     ./configure "${COMMON_CONFIGURE[@]}" > "$STAGE/configure.log" 2>&1 \
     || { tail -30 "$STAGE/configure.log"; die "configure failed"; }
   log "compiling ($JOBS jobs)"
-  make -j"$JOBS" bash > "$STAGE/make.log" 2>&1 \
-    || { grep -E 'error|Error' "$STAGE/make.log" | head -40; die "make failed (log: $STAGE/make.log)"; }
+  run_make
   mkdir -p "$ROOT/build/host"
   cp bash "$ROOT/build/host/monterey"
   log "built $ROOT/build/host/monterey"
