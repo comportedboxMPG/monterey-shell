@@ -22,6 +22,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing stable release (e.g. v1.0.0) to add missing assets to; empty = nightly'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -31,7 +36,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CHANNEL: ${{ startsWith(github.ref, 'refs/tags/v') && 'stable' || 'nightly' }}
+  CHANNEL: ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '') && 'stable' || 'nightly' }}
+  RELEASE_TAG: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
 
 jobs:
   android-and-linux:
@@ -86,7 +92,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest   # Apple Silicon
     steps:
       - uses: actions/checkout@v4
       - name: Build macOS PC build
@@ -135,7 +141,7 @@ jobs:
       - name: Publish stable release
         if: env.CHANNEL == 'stable'
         run: |
-          R="$GITHUB_REPOSITORY"; T="$GITHUB_REF_NAME"
+          R="$GITHUB_REPOSITORY"; T="$RELEASE_TAG"
           if gh release view "$T" --repo "$R" >/dev/null 2>&1; then
             # Release was published by hand (e.g. with locally tested assets):
             # only add assets it does not have yet, then refresh SHA256SUMS.
