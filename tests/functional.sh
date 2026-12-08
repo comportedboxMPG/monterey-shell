@@ -110,7 +110,7 @@ if [ -x /system/bin/toybox ]; then
   check "find"                "$W/g.log" "$(find "$W" -name 'g.log')"
   check "cat /proc/version"   0 "$(cat /proc/version >/dev/null; echo $?)"
   check "logcat -d"           0 "$(logcat -d -t 1 >/dev/null 2>&1; echo $?)"
-  check "default PATH (env -i)" 0 "$(env -i "$ME" -c 'ls / >/dev/null; echo $?')"
+  check "default PATH (env -i)" "/system/bin/getprop" "$(env -i "$ME" -c 'type -P getprop')"
   check "montereyinfo sdk"    "$(getprop ro.build.version.sdk)" "$(montereyinfo | sed -n 's/^SDK version: *//p')"
 fi
 

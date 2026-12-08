@@ -18,7 +18,8 @@ root
 monterey:/ #
 ```
 
-*(Captured from a real session on an Android ARM64 emulator, not mocked up.)*
+*(Captured from a real session on an Android ARM64 emulator with root. On a
+non-rooted Quest 1 the same session shows `$` and `whoami` prints `shell`.)*
 
 Monterey is a standalone compiled executable. Its parser, execution engine, job
 control and line editor come from **GNU Bash 5.2.37** (with Readline),
@@ -53,13 +54,13 @@ Device model:     Quest
 Android version:  10
 SDK version:      29
 CPU architecture: aarch64 (ABI arm64-v8a)
-Kernel version:   Linux 4.4.x
-Effective UID:    0 (root) [root]
-Memory:           ... MiB available / ... MiB total
+Kernel version:   Linux 4.4.205-perf+
+Effective UID:    2000 (shell)
+Memory:           1077 MiB available / 3808 MiB total
 Shell version:    Monterey 1.0.0 (GNU bash 5.2.37(1)-release)
 ```
 
-(Illustrative values for a Quest 1. On other devices it prints that device's real values.)
+(Real output from a non-rooted Oculus Quest 1. With authorized root the UID line reads `0 (root) [root]`.)
 
 ### Root
 
@@ -186,19 +187,16 @@ root or uid 2000 where authorized, using only `/data/local/tmp/monterey`.
 | Host build (macOS arm64), functional | 49/49 passed |
 | Android 14 ARM64 emulator (google_apis), root: functional + interactive | 65/65 + 22/22 passed |
 | Same emulator, uid 2000 (`shell`): functional + interactive | 65/65 + 22/22 passed |
-| **Physical Oculus Quest 1** | **not yet tested**: no headset was attached during development |
-
-The binary targets API 29 and uses only bionic APIs available on Android 10,
-but it has only been run on Android 14. Please run `scripts/test.sh` with your
-Quest connected and report the results.
+| **Physical Oculus Quest 1** (`monterey`, Android 10 / SDK 29, kernel 4.4.205, user build, not rooted), uid 2000: functional + interactive | 65/65 + 22/22 passed |
+| Physical Oculus Quest 1 as root | not tested: no rooted headset available |
 
 On macOS the interactive suite is skipped for the host build. Under `expect`,
 macOS ptys drop keystrokes typed at a fresh Readline prompt, and stock GNU
 Bash 5.2 behaves the same way. The suite passes on Android.
 
-Measured on the emulator: about 3 ms startup (`monterey -c :`) and 3.4 MB RSS
-for an idle interactive shell (Android's `mksh`: 3.1 MB). Binary size: about
-1.1 MB.
+Measured on a Quest 1: about 27 ms startup (`monterey -c :`) and 1.4 MB RSS
+for an interactive shell (Android's `mksh` in the same session: 1.8 MB). Binary
+size: about 1.1 MB.
 
 ## Project layout
 
