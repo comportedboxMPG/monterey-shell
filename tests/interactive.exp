@@ -1,0 +1,132 @@
+#!/usr/bin/expect -f
+# Interactive terminal tests for Monterey: prompt, cwd tracking, history,
+# reverse search, tab completion, Ctrl+C / Ctrl+Z / Ctrl+D, terminal resize.
+#
+#   expect tests/interactive.exp <marker #|$> <cd-dir> <complete-prefix> <complete-result> -- <command...>
+#
+# Copyright (c) 2026 BoxyGT (comportedboxMPG) - SPDX-License-Identifier: MIT
+set timeout 15
+log_user 0
+lassign $argv mk cddir cprefix cresult sep
+set cmd [lrange $argv 5 end]
+set pass 0; set fail 0
+# match TEXT as a whole output line (not the echoed command line)
+proc waitline {name text} {
+  set q [regsub -all {[][\\.*+?^$(){}|]} $text {\\&}]
+  return [waitfor $name "\[\r\n\]$q\r" -re]
+}
+# type like a person: give readline time to redraw before each line
+proc type {s} { global spawn_id; sleep 0.25; send -- $s }
+proc ok {name} { global pass; incr pass; puts "PASS  $name" }
+proc bad {name} { global fail; incr fail; puts "FAIL  $name" }
+proc prompt {dir} { global mk; return "monterey:$dir $mk " }
+proc waitfor {name pat {mode -exact}} {
+  global spawn_id
+  set r 0
+  expect $mode $pat {set r 1} timeout {set r 2} eof {set r 3}
+  switch $r {
+    1 { ok $name }
+    2 { bad "$name (timeout waiting for '$pat')" }
+    3 { bad "$name (shell exited)" }
+  }
+  return [expr {$r == 1}]
+}
+
+set env(TERM) xterm-256color
+cd /
+stty rows 24 columns 80
+spawn -noecho {*}$cmd
+set sid $spawn_id
+
+# 1. prompt appears immediately, with no banner text before it.
+expect {
+  -re "(.*)monterey:/ \\$mk $" {
+    set pre [regsub -all {\x1b\[[0-9;?]*[a-zA-Z]} $expect_out(1,string) ""]
+    set pre [string trim $pre]
+    if {$pre eq ""} { ok "prompt 'monterey:/ $mk' with no banner" } else { bad "unexpected output before prompt: [string range $pre 0 200]" }
+  }
+  timeout { bad "no initial prompt"; exit 1 }
+  eof { bad "shell exited before prompt"; exit 1 }
+}
+
+# 2. dynamic working directory in prompt
+type "cd $cddir\r";            waitfor "prompt after cd $cddir" [prompt $cddir]
+type "pwd\r";                  waitline "pwd prints $cddir" $cddir
+expect -exact [prompt $cddir]
+type "cd /\r";                 waitfor "prompt back at /" [prompt /]
+
+# 3. command execution + history recall with the up arrow
+type "echo hist-marker-1\r";   waitline "echo runs" hist-marker-1; expect -exact [prompt /]
+type "\033\[A";                waitfor "up arrow recalls history" "echo hist-marker-1"
+type "\r";                     waitline "recalled command runs" hist-marker-1
+expect -exact [prompt /]
+
+# 4. reverse history search (Ctrl+R)
+type "\x12hist-mark";          waitfor "Ctrl+R reverse-i-search" "reverse-i-search"
+type "\r";                     waitline "Ctrl+R result runs" hist-marker-1
+expect -exact [prompt /]
+
+# 5. tab completion
+type "echo $cprefix"; sleep 0.2; send "\t";        waitfor "tab completes $cprefix -> $cresult" $cresult
+type "\r";                     expect -exact [prompt /]
+
+# 6. pipes / redirection interactively
+type "echo abc | sed s/abc/xyz/\r"; waitline "interactive pipe" xyz
+expect -exact [prompt /]
+
+# 7. Ctrl+C interrupts a foreground command; status 130
+type "sleep 30\r"; sleep 0.7
+type "\x03";                   waitfor "Ctrl+C returns to prompt" [prompt /]
+type "echo st=\$?\r";          waitfor "interrupted status 130" "st=130"
+expect -exact [prompt /]
+type "half typed line\x03";    waitfor "Ctrl+C discards partial line" [prompt /]
+
+# 8. Ctrl+Z suspends, jobs/fg/kill (job control)
+type "sleep 40\r"; sleep 0.7
+type "\x1a";                   waitfor "Ctrl+Z stops job" "Stopped"
+expect -exact [prompt /]
+type "jobs\r";                 waitfor "jobs lists stopped job" {Stopped +sleep 40} -re
+expect -exact [prompt /]
+type "kill -9 %1\r";           expect -exact [prompt /]
+type "sleep 1 &\r";            waitfor "background job started" "\[1\]"
+expect -exact [prompt /]
+type "wait; echo bg-done\r";   waitline "background job finishes" bg-done
+expect -exact [prompt /]
+
+# 9. terminal resize -> SIGWINCH -> $COLUMNS
+set slave $spawn_out(slave,name)
+stty columns 101 < $slave
+sleep 0.5
+type "echo cols=\$COLUMNS\r";  waitfor "terminal resize updates COLUMNS" "cols=101"
+expect -exact [prompt /]
+
+# 10. UTF-8 and ANSI output
+type "echo h\u00e9llo-\u4e16\u754c\r"; waitline "UTF-8 echo" "h\u00e9llo-\u4e16\u754c"
+expect -exact [prompt /]
+
+# 11. root/non-root marker matches the real euid
+type "id -u\r"
+expect -re "\[\r\n\](\[0-9\]+)\r"
+set uid $expect_out(1,string)
+if {($uid eq "0" && $mk eq "#") || ($uid ne "0" && $mk eq "\$")} { ok "prompt marker '$mk' matches euid $uid" } else { bad "marker '$mk' vs euid $uid" }
+expect -exact [prompt /]
+
+# 12. Ctrl+D exits cleanly (and saves history)
+type "\x04"
+expect { eof { ok "Ctrl+D exits" } timeout { bad "Ctrl+D did not exit" } }
+catch wait
+
+# 13. persistent history across sessions
+spawn -noecho {*}$cmd
+expect -exact [prompt /]
+type "fc -ln -100 | grep -c 'echo hist-marker-\[1\]'\r"
+expect {
+  -re "\[\r\n\](\[1-9\]\[0-9\]*)\r" { ok "history persisted across sessions" }
+  -re "\[\r\n\]0\r" { bad "history not persisted" }
+  timeout { bad "history check timeout" }
+}
+type "exit\r"; expect eof; catch wait
+
+puts "----"
+puts "interactive: $pass passed, $fail failed"
+exit [expr {$fail > 0}]

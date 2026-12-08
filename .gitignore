@@ -1,0 +1,4 @@
+/build/
+/work-bash/
+.DS_Store
+*.o

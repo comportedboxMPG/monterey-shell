@@ -1,0 +1,131 @@
+This file is montereyinfo.def, from which is created montereyinfo.c.
+It implements the Monterey builtin "montereyinfo".
+
+Copyright (c) 2026 BoxyGT (comportedboxMPG)
+SPDX-License-Identifier: MIT
+
+$PRODUCES montereyinfo.c
+
+$BUILTIN montereyinfo
+$FUNCTION montereyinfo_builtin
+$SHORT_DOC montereyinfo
+Display Monterey device and shell information.
+
+Reports the device codename, Android version, SDK level, CPU
+architecture, kernel version, effective UID, memory and the shell
+version.  Values are read from the running system; nothing is changed.
+
+Exit Status:
+Returns success unless an invalid option is given.
+$END
+
+#include <config.h>
+
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <pwd.h>
+#include <sys/utsname.h>
+#if defined (__ANDROID__)
+#  include <sys/system_properties.h>
+#endif
+
+#include "../bashansi.h"
+#include "../shell.h"
+#include "../monterey.h"
+#include "common.h"
+#include "bashgetopt.h"
+
+extern char *shell_version_string PARAMS((void));
+
+static void
+prop (const char *name, char *out, size_t outlen)
+{
+  out[0] = '\0';
+#if defined (__ANDROID__)
+  {
+    char v[PROP_VALUE_MAX];
+    if (__system_property_get (name, v) > 0)
+      {
+	strncpy (out, v, outlen - 1);
+	out[outlen - 1] = '\0';
+      }
+  }
+#endif
+  if (out[0] == '\0')
+    {
+      strncpy (out, "unknown", outlen - 1);
+      out[outlen - 1] = '\0';
+    }
+}
+
+static long
+meminfo_kb (const char *key)
+{
+  FILE *fp;
+  char line[256];
+  size_t klen = strlen (key);
+  long val = -1;
+
+  fp = fopen ("/proc/meminfo", "r");
+  if (fp == 0)
+    return -1;
+  while (fgets (line, sizeof (line), fp))
+    if (strncmp (line, key, klen) == 0 && line[klen] == ':')
+      {
+	val = strtol (line + klen + 1, (char **)NULL, 10);
+	break;
+      }
+  fclose (fp);
+  return val;
+}
+
+int
+montereyinfo_builtin (list)
+     WORD_LIST *list;
+{
+  char device[96], model[96], release[96], sdk[96], abi[96];
+  struct utsname un;
+  struct passwd *pw;
+  uid_t euid;
+  long total, avail;
+
+  if (no_options (list))
+    return (EX_USAGE);
+
+  prop ("ro.product.device", device, sizeof (device));
+  prop ("ro.product.model", model, sizeof (model));
+  prop ("ro.build.version.release", release, sizeof (release));
+  prop ("ro.build.version.sdk", sdk, sizeof (sdk));
+  prop ("ro.product.cpu.abi", abi, sizeof (abi));
+  if (uname (&un) < 0)
+    memset (&un, 0, sizeof (un));
+
+  euid = geteuid ();
+  pw = getpwuid (euid);
+  total = meminfo_kb ("MemTotal");
+  avail = meminfo_kb ("MemAvailable");
+
+  printf ("Device codename:  %s", device);
+  if (strcmp (device, MONTEREY_CODENAME) == 0)
+    printf (" (Oculus Quest, 2019)");
+  else if (strcmp (device, "unknown") != 0)
+    printf (" (not an original Oculus Quest)");
+  printf ("\n");
+  printf ("Device model:     %s\n", model);
+  printf ("Android version:  %s\n", release);
+  printf ("SDK version:      %s\n", sdk);
+  printf ("CPU architecture: %s (ABI %s)\n", un.machine[0] ? un.machine : "unknown", abi);
+  printf ("Kernel version:   %s %s\n", un.sysname, un.release);
+  printf ("Effective UID:    %d (%s)%s\n", (int)euid, pw ? pw->pw_name : "?",
+	  euid == 0 ? " [root]" : "");
+  if (total >= 0)
+    printf ("Memory:           %ld MiB available / %ld MiB total\n",
+	    avail >= 0 ? avail / 1024 : 0, total / 1024);
+  else
+    printf ("Memory:           unknown\n");
+  printf ("Shell version:    %s %s (GNU bash %s)\n", MONTEREY_NAME, MONTEREY_VERSION,
+	  shell_version_string ());
+  fflush (stdout);
+  return (EXECUTION_SUCCESS);
+}

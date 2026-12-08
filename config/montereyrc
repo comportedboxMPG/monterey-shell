@@ -1,0 +1,28 @@
+# montereyrc - Monterey system-wide startup file for interactive shells.
+# Installed to /data/local/tmp/monterey/montereyrc (read before ~/.montereyrc).
+# Copyright (c) 2026 BoxyGT (comportedboxMPG) - SPDX-License-Identifier: MIT
+
+# Only for interactive shells.
+case $- in *i*) ;; *) return ;; esac
+
+# Persistent history (file defaults to ~/.monterey_history, or
+# /data/local/tmp/.monterey_history when HOME is "/" or read-only).
+HISTSIZE=2000
+HISTFILESIZE=5000
+HISTCONTROL=ignoredups
+shopt -s histappend cmdhist checkwinsize
+
+# Android's toybox ls supports colour output.
+if [ -x /system/bin/toybox ]; then
+  alias ls='ls --color=auto'
+fi
+alias ll='ls -l'
+alias la='ls -a'
+
+# Load programmable completion definitions dropped next to the binary.
+if [ -d /data/local/tmp/monterey/completions ]; then
+  for _c in /data/local/tmp/monterey/completions/*; do
+    [ -r "$_c" ] && . "$_c"
+  done
+  unset _c
+fi
