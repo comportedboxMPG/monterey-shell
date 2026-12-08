@@ -93,6 +93,10 @@ jobs:
 
   macos:
     runs-on: macos-latest   # Apple Silicon
+    # Optional: GitHub's macOS arm64 runners are sometimes unavailable; the
+    # release is still published without the macOS PC build.
+    continue-on-error: true
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Build macOS PC build
@@ -110,7 +114,9 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: >-
+      always() && needs.android-and-linux.result == 'success' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: [android-and-linux, macos]
     runs-on: ubuntu-latest
     env:
