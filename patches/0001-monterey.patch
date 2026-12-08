@@ -243,7 +243,7 @@
       int extended;
  {
 -  printf (_("GNU bash, version %s (%s)\n"), shell_version_string (), MACHTYPE);
-+  printf ("Monterey %s (Oculus Quest native shell, %s)\n", MONTEREY_VERSION, MACHTYPE);
++  printf ("Monterey %s (native shell for Oculus/Meta headsets, %s)\n", MONTEREY_VERSION, MACHTYPE);
 +  printf ("Based on GNU bash, version %s\n", shell_version_string ());
    if (extended)
      {

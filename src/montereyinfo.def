@@ -38,6 +38,27 @@ $END
 
 extern char *shell_version_string PARAMS((void));
 
+/* Oculus / Meta headsets by ro.product.device codename. */
+static const struct { const char *codename, *name; } headsets[] = {
+  { "pacific",   "Oculus Go" },
+  { "monterey",  "Oculus Quest, 2019" },
+  { "hollywood", "Meta Quest 2" },
+  { "seacliff",  "Meta Quest Pro" },
+  { "eureka",    "Meta Quest 3" },
+  { "panther",   "Meta Quest 3S" },
+  { (const char *)0, (const char *)0 }
+};
+
+static const char *
+headset_name (const char *codename)
+{
+  int i;
+  for (i = 0; headsets[i].codename; i++)
+    if (strcmp (codename, headsets[i].codename) == 0)
+      return headsets[i].name;
+  return (const char *)0;
+}
+
 static void
 prop (const char *name, char *out, size_t outlen)
 {
@@ -106,16 +127,21 @@ montereyinfo_builtin (list)
   total = meminfo_kb ("MemTotal");
   avail = meminfo_kb ("MemAvailable");
 
+#if defined (__ANDROID__)
   printf ("Device codename:  %s", device);
-  if (strcmp (device, MONTEREY_CODENAME) == 0)
-    printf (" (Oculus Quest, 2019)");
+  if (headset_name (device))
+    printf (" (%s)", headset_name (device));
   else if (strcmp (device, "unknown") != 0)
-    printf (" (not an original Oculus Quest)");
+    printf (" (not a recognised Oculus/Meta headset)");
   printf ("\n");
   printf ("Device model:     %s\n", model);
   printf ("Android version:  %s\n", release);
   printf ("SDK version:      %s\n", sdk);
   printf ("CPU architecture: %s (ABI %s)\n", un.machine[0] ? un.machine : "unknown", abi);
+#else
+  printf ("Device:           PC build (%s %s) - not running on a headset\n", un.sysname, un.machine);
+  printf ("CPU architecture: %s\n", un.machine[0] ? un.machine : "unknown");
+#endif
   printf ("Kernel version:   %s %s\n", un.sysname, un.release);
   printf ("Effective UID:    %d (%s)%s\n", (int)euid, pw ? pw->pw_name : "?",
 	  euid == 0 ? " [root]" : "");

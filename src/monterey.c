@@ -54,3 +54,21 @@ monterey_default_histfile (void)
     return join_hist (home);
   return join_hist (".");
 }
+
+#if defined (__ANDROID__) && __ANDROID_API__ < 26
+/* Oculus Go (Android 7.1, API 25): bionic gained mblen() and the
+   getgrent() family only in API 26.  Provide minimal equivalents. */
+#include <stdlib.h>
+#include <grp.h>
+
+int
+mblen (const char *s, size_t n)
+{
+  return mbtowc ((wchar_t *) NULL, s, n);
+}
+
+/* Group enumeration is only used for group-name completion. */
+void setgrent (void) { }
+struct group *getgrent (void) { return (struct group *) NULL; }
+void endgrent (void) { }
+#endif

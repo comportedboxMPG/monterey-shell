@@ -1,18 +1,29 @@
 #!/usr/bin/env bash
-# Monterey build script: cross-compiles the Monterey shell for the
-# original Oculus Quest (arm64-v8a, Android 10 / API 29), or for the host.
+# Monterey build script: cross-compiles the Monterey shell for Oculus/Meta
+# headsets, or builds it for the host PC.
 #
-#   scripts/build.sh            # Android arm64-v8a release -> dist/arm64-v8a/monterey
-#   scripts/build.sh host       # host build for local testing -> build/host/monterey
+#   scripts/build.sh            # arm64-v8a, API 29: Quest 1 / 2 / Pro / 3 / 3S
+#                               #   -> dist/arm64-v8a/monterey
+#   scripts/build.sh go         # armeabi-v7a, API 25: Oculus Go (Android 7.1)
+#                               #   -> dist/armeabi-v7a/monterey
+#   scripts/build.sh host       # host PC build (macOS / Linux) -> build/host/monterey
+#   scripts/build.sh all        # all of the above
 #
 # Copyright (c) 2026 BoxyGT (comportedboxMPG) - SPDX-License-Identifier: MIT
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TARGET="${1:-android}"
-API=29
-ABI=arm64-v8a
-TRIPLE=aarch64-linux-android
+
+# select_abi ABI: sets API, TRIPLE (configure host) and CLANG (NDK compiler prefix)
+select_abi() {
+  ABI="$1"
+  case "$ABI" in
+    arm64-v8a)   API=29; TRIPLE=aarch64-linux-android;   CLANG=aarch64-linux-android29 ;;
+    armeabi-v7a) API=25; TRIPLE=arm-linux-androideabi;   CLANG=armv7a-linux-androideabi25 ;;
+    *) die "unsupported ABI $ABI" ;;
+  esac
+}
 JOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
 
 log() { printf '[monterey] %s\n' "$*"; }
@@ -23,7 +34,7 @@ die() { printf '[monterey] error: %s\n' "$*" >&2; exit 1; }
 STAGE_BASE="${MONTEREY_STAGE:-${TMPDIR:-/tmp}}"
 STAGE_BASE="${STAGE_BASE%/}/monterey-build-$(id -u)"
 case "$STAGE_BASE" in *" "*) STAGE_BASE="/tmp/monterey-build-$(id -u)";; esac
-STAGE="$STAGE_BASE/$TARGET"
+STAGE="$STAGE_BASE/$TARGET"   # refined per ABI in build_android
 
 find_ndk() {
   local c
@@ -82,7 +93,6 @@ CROSS_CACHE=(
   bash_cv_func_snprintf=yes
   bash_cv_func_vsnprintf=yes
   bash_cv_wexitstatus_offset=8
-  ac_cv_func_getpwent=yes
   # bionic's faccessat() rejects AT_EACCESS with EINVAL, which breaks
   # `test -w` / `[ -x ]`; make Bash use its access()/stat() fallback.
   ac_cv_func_faccessat=no
@@ -108,6 +118,11 @@ COMMON_CONFIGURE=(
 )
 
 build_android() {
+  select_abi "${1:-arm64-v8a}"
+  STAGE="$STAGE_BASE/android-$ABI"
+  local cache=("${CROSS_CACHE[@]}")
+  # getpwent() exists in bionic only from API 26.
+  if (( API >= 26 )); then cache+=(ac_cv_func_getpwent=yes); else cache+=(ac_cv_func_getpwent=no); fi
   local ndk tc
   ndk="$(find_ndk)" || die "Android NDK not found.
   Install it with Android Studio (SDK Manager > SDK Tools > NDK (Side by side)),
@@ -115,15 +130,15 @@ build_android() {
   or set ANDROID_NDK_HOME=/path/to/android-ndk"
   tc="$ndk/toolchains/llvm/prebuilt/darwin-x86_64"
   [[ -d "$tc" ]] || tc="$(ls -d "$ndk"/toolchains/llvm/prebuilt/* | head -1)"
-  [[ -x "$tc/bin/${TRIPLE}${API}-clang" ]] || die "NDK at $ndk has no ${TRIPLE}${API}-clang"
+  [[ -x "$tc/bin/${CLANG}-clang" ]] || die "NDK at $ndk has no ${CLANG}-clang"
   log "NDK: $ndk"
 
   stage_sources
   cd "$STAGE/src"
   local cflags="-std=gnu17 -Os -fPIE -fstack-protector-strong -D_FORTIFY_SOURCE=2 -ffunction-sections -fdata-sections -Wno-implicit-function-declaration -Wno-deprecated-non-prototype -Wno-parentheses -Wno-int-conversion -Wno-incompatible-function-pointer-types"
-  log "configuring for ${TRIPLE}${API} ($ABI)"
-  env "${CROSS_CACHE[@]}" \
-    CC="$tc/bin/${TRIPLE}${API}-clang" \
+  log "configuring for ${CLANG} ($ABI)"
+  env "${cache[@]}" \
+    CC="$tc/bin/${CLANG}-clang" \
     AR="$tc/bin/llvm-ar" RANLIB="$tc/bin/llvm-ranlib" \
     CC_FOR_BUILD="$(command -v clang || command -v cc)" \
     CFLAGS="$cflags" CFLAGS_FOR_BUILD="-std=gnu17 -O2" \
@@ -140,14 +155,14 @@ build_android() {
   "$tc/bin/llvm-strip" --strip-all -o "$ROOT/dist/$ABI/monterey" bash
   chmod 755 "$ROOT/dist/$ABI/monterey"
   log "built $ROOT/dist/$ABI/monterey"
-  READELF="$tc/bin/llvm-readelf" "$ROOT/scripts/verify.sh" "$ROOT/dist/$ABI/monterey"
+  READELF="$tc/bin/llvm-readelf" "$ROOT/scripts/verify.sh" "$ROOT/dist/$ABI/monterey" "$ABI"
 }
 
 build_host() {
   stage_sources
   cd "$STAGE/src"
   log "configuring host build"
-  env bash_cv_termcap_lib=gnutermcap CFLAGS_FOR_BUILD="-std=gnu17" CFLAGS="-std=gnu17 -O2 -Wno-implicit-function-declaration -Wno-deprecated-non-prototype -Wno-parentheses -Wno-int-conversion -Wno-incompatible-function-pointer-types" \
+  env bash_cv_termcap_lib=gnutermcap CFLAGS_FOR_BUILD="-std=gnu17" CFLAGS="-std=gnu17 -O2 -Wno-implicit-function-declaration -Wno-deprecated-non-prototype -Wno-parentheses -Wno-int-conversion -Wno-incompatible-function-pointer-types -Wno-incompatible-pointer-types" \
     ./configure "${COMMON_CONFIGURE[@]}" > "$STAGE/configure.log" 2>&1 \
     || { tail -30 "$STAGE/configure.log"; die "configure failed"; }
   log "compiling ($JOBS jobs)"
@@ -159,7 +174,9 @@ build_host() {
 }
 
 case "$TARGET" in
-  android|arm64|arm64-v8a) build_android ;;
+  android|arm64|arm64-v8a|quest) build_android arm64-v8a ;;
+  go|armv7|armeabi-v7a) build_android armeabi-v7a ;;
+  all) build_android arm64-v8a; build_android armeabi-v7a; build_host ;;
   host) build_host ;;
-  *) die "unknown target '$TARGET' (use: android | host)" ;;
+  *) die "unknown target '$TARGET' (use: android | go | host | all)" ;;
 esac

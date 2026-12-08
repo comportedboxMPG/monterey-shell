@@ -101,7 +101,8 @@ if [ -x /system/bin/toybox ]; then
   check "getprop sdk"         1 "$( [ -n "$(getprop ro.build.version.sdk)" ] && echo 1)"
   check "id"                  "$(id -u)" "$(id | sed 's/uid=\([0-9]*\).*/\1/')"
   check "whoami"              0 "$(whoami >/dev/null; echo $?)"
-  check "uname -m"            aarch64 "$(uname -m)"
+  case "$(uname -m)" in aarch64|armv7l|armv8l) m=arm ;; *) m="$(uname -m)" ;; esac
+  check "uname -m is ARM"     arm "$m"
   check "ps"                  0 "$(ps -A >/dev/null; echo $?)"
   check "top -n 1"            0 "$(top -b -n 1 >/dev/null 2>&1; echo $?)"
   check "df"                  0 "$(df >/dev/null 2>&1; echo $?)"

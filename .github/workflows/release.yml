@@ -1,0 +1,152 @@
+# Monterey release channel
+#
+#   push to main  -> builds everything, runs the tests, and refreshes the rolling
+#                    "nightly" pre-release (Monterey Nightly app, installs next to stable)
+#   tag v*        -> builds everything and publishes a stable GitHub Release
+#   pull request  -> build + tests only
+#
+# Assets: in-headset APK (Oculus Go, Quest 1/2/Pro/3/3S), ADB/PC install ZIPs for
+# arm64-v8a and armeabi-v7a, and PC builds for Linux x86_64 and macOS arm64.
+#
+# APK signing: add repository secrets MONTEREY_KEYSTORE_B64 (base64 of a .jks),
+# MONTEREY_KEYSTORE_PASSWORD, MONTEREY_KEY_ALIAS and MONTEREY_KEY_PASSWORD so every
+# build is signed with the same key (needed for in-place updates). Without them the
+# runner's throwaway debug key is used and each build must be installed fresh.
+#
+# Copyright (c) 2026 BoxyGT (comportedboxMPG) - SPDX-License-Identifier: MIT
+name: build-and-release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CHANNEL: ${{ startsWith(github.ref, 'refs/tags/v') && 'stable' || 'nightly' }}
+
+jobs:
+  android-and-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install test tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq expect zip
+
+      - name: Build Android shells (arm64-v8a, armeabi-v7a) and the Linux PC build
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          scripts/build.sh android
+          scripts/build.sh go
+          scripts/build.sh host
+
+      - name: Tests (binary verification, functional + interactive suites on Linux)
+        run: scripts/test.sh --no-device
+
+      - name: Release signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.MONTEREY_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/monterey.jks"
+            echo "MONTEREY_KEYSTORE=$RUNNER_TEMP/monterey.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No MONTEREY_KEYSTORE_B64 secret: APK signed with a throwaway debug key."
+          fi
+
+      - name: Build APK
+        env:
+          MONTEREY_KEYSTORE_PASSWORD: ${{ secrets.MONTEREY_KEYSTORE_PASSWORD }}
+          MONTEREY_KEY_ALIAS: ${{ secrets.MONTEREY_KEY_ALIAS }}
+          MONTEREY_KEY_PASSWORD: ${{ secrets.MONTEREY_KEY_PASSWORD }}
+          MONTEREY_BUILD_NUMBER: ${{ github.run_number }}
+        run: scripts/build-apk.sh "$CHANNEL"
+
+      - name: Package
+        run: scripts/package.sh --channel "$CHANNEL"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monterey-android-linux
+          path: dist/release/*
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build macOS PC build
+        run: scripts/build.sh host
+      - name: Functional tests
+        run: cd / && "$GITHUB_WORKSPACE/build/host/monterey" "$GITHUB_WORKSPACE/tests/functional.sh"
+      - name: Package
+        run: |
+          scripts/package.sh --channel "$CHANNEL"
+          mkdir -p out && cp dist/release/*-macos-*.tar.gz out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monterey-macos
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: [android-and-linux, macos]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd assets
+          rm -f SHA256SUMS
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish nightly pre-release
+        if: env.CHANNEL == 'nightly'
+        run: |
+          gh release delete nightly --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create nightly assets/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title "Monterey Nightly" \
+            --notes "Rolling build of \`main\` at ${GITHUB_SHA::7} (run ${{ github.run_number }}).
+          The **Monterey Nightly** app installs next to the stable **Monterey** app.
+          Untested builds: use the latest stable release for daily use."
+
+      - name: Publish stable release
+        if: env.CHANNEL == 'stable'
+        run: |
+          R="$GITHUB_REPOSITORY"; T="$GITHUB_REF_NAME"
+          if gh release view "$T" --repo "$R" >/dev/null 2>&1; then
+            # Release was published by hand (e.g. with locally tested assets):
+            # only add assets it does not have yet, then refresh SHA256SUMS.
+            have="$(gh release view "$T" --repo "$R" --json assets -q '.assets[].name')"
+            for f in assets/*; do
+              n="$(basename "$f")"; [ "$n" = SHA256SUMS ] && continue
+              grep -qx "$n" <<<"$have" || gh release upload "$T" "$f" --repo "$R"
+            done
+            mkdir all && gh release download "$T" --repo "$R" --dir all --pattern '*' --skip-existing
+            (cd all && rm -f SHA256SUMS && sha256sum * > SHA256SUMS)
+            gh release upload "$T" all/SHA256SUMS --repo "$R" --clobber
+          else
+            gh release create "$T" assets/* --repo "$R" --title "Monterey ${T#v}" --generate-notes
+          fi

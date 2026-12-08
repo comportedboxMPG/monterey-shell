@@ -1,0 +1,6 @@
+<resources>
+    <color name="icon_background">#FF101418</color>
+    <color name="key_background">#FF1E252B</color>
+    <color name="key_active">#FF2F6F8F</color>
+    <color name="key_text">#FFE6E6E6</color>
+</resources>

@@ -1,4 +1,11 @@
 /build/
 /work-bash/
+/dist/release/
+/dist/*.apk
+/dist/*.zip
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
 .DS_Store
 *.o

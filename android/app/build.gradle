@@ -1,0 +1,125 @@
+// Monterey Terminal - headset app hosting the Monterey shell.
+// Copyright (c) 2026 BoxyGT (comportedboxMPG) - SPDX-License-Identifier: MIT
+//
+// Release channels (product flavors):
+//   stable   com.boxygt.monterey          "Monterey"          - GitHub Releases (v* tags)
+//   nightly  com.boxygt.monterey.nightly  "Monterey Nightly"  - rolling build of main
+// Both can be installed side by side.
+//
+// Signing: set MONTEREY_KEYSTORE, MONTEREY_KEYSTORE_PASSWORD, MONTEREY_KEY_ALIAS and
+// MONTEREY_KEY_PASSWORD to sign with a release key; otherwise the local debug key is used.
+plugins { id 'com.android.application' }
+
+def montereyRoot = rootProject.file('..')
+def montereyVersion = (new File(montereyRoot, 'include/monterey.h').text =~ /MONTEREY_VERSION\s+"([^"]+)"/)[0][1]
+def abis = ['arm64-v8a', 'armeabi-v7a']   // Quest 1/2/Pro/3/3S, Oculus Go
+def genJni = layout.buildDirectory.dir('generated/monterey/jniLibs')
+def genAssets = layout.buildDirectory.dir('generated/monterey/assets')
+def buildNumber = (System.getenv('MONTEREY_BUILD_NUMBER') ?: '0') as int
+
+android {
+    namespace 'com.boxygt.monterey'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.boxygt.monterey'
+        minSdk 25          // Oculus Go: Android 7.1
+        targetSdk 29       // Quest 1: Android 10 (also runs on Quest 2/Pro/3/3S)
+        // 1.0.0 -> 10000; nightly builds add the CI run number.
+        def parts = montereyVersion.tokenize('.').collect { it as int }
+        versionCode parts[0] * 10000 + parts[1] * 100 + parts[2]
+        versionName montereyVersion
+        ndk { abiFilters(*abis) }
+    }
+
+    flavorDimensions 'channel'
+    productFlavors {
+        stable {
+            dimension 'channel'
+            resValue 'string', 'app_name', 'Monterey'
+        }
+        nightly {
+            dimension 'channel'
+            applicationIdSuffix '.nightly'
+            versionNameSuffix "-nightly.${buildNumber}"
+            versionCode defaultConfig.versionCode * 1000 + buildNumber
+            resValue 'string', 'app_name', 'Monterey Nightly'
+        }
+    }
+
+    signingConfigs {
+        release {
+            def ks = System.getenv('MONTEREY_KEYSTORE')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('MONTEREY_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('MONTEREY_KEY_ALIAS')
+                keyPassword System.getenv('MONTEREY_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig System.getenv('MONTEREY_KEYSTORE') ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Extract native libs to disk: the shell is exec()'d from
+            // nativeLibraryDir, which Android 10+ permits (W^X).
+            useLegacyPackaging = true
+            keepDebugSymbols += ['**/libmonterey.so']
+        }
+    }
+
+    sourceSets.main {
+        jniLibs.srcDir genJni
+        assets.srcDir genAssets
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        // targetSdk 29 is intentional (Quest 1 runs Android 10).
+        disable 'ExpiredTargetSdkVersion', 'OldTargetApi'
+        checkReleaseBuilds false
+    }
+}
+
+// Package the Monterey shells built by scripts/build.sh as lib/<abi>/libmonterey.so
+def bundleMonterey = tasks.register('bundleMonterey') {
+    abis.each { inputs.file(new File(montereyRoot, "dist/${it}/monterey")) }
+    inputs.file(new File(montereyRoot, 'config/montereyrc'))
+    outputs.dir(genJni)
+    outputs.dir(genAssets)
+    doFirst {
+        abis.each {
+            if (!new File(montereyRoot, "dist/${it}/monterey").exists())
+                throw new GradleException("Missing dist/${it}/monterey. Run scripts/build.sh all first.")
+        }
+    }
+    doLast {
+        abis.each { abi ->
+            copy {
+                from new File(montereyRoot, "dist/${abi}/monterey")
+                into genJni.get().dir(abi)
+                rename { 'libmonterey.so' }
+            }
+        }
+        copy {
+            from new File(montereyRoot, 'config/montereyrc')
+            into genAssets
+        }
+    }
+}
+tasks.named('preBuild') { dependsOn bundleMonterey }
+
+dependencies {
+    implementation 'com.github.termux.termux-app:terminal-view:v0.118.0'
+}

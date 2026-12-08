@@ -1,0 +1,14 @@
+pluginManagement {
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+        // Termux terminal-view / terminal-emulator (Apache-2.0)
+        maven { url 'https://jitpack.io' }
+    }
+}
+rootProject.name = 'MontereyTerminal'
+include ':app'
