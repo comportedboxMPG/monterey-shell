@@ -171,7 +171,12 @@ build_host() {
   stage_sources
   cd "$STAGE/src"
   log "configuring host build"
-  env bash_cv_termcap_lib=gnutermcap CFLAGS_FOR_BUILD="-std=gnu17" CFLAGS="-std=gnu17 -O2 -Wno-implicit-function-declaration -Wno-deprecated-non-prototype -Wno-parentheses -Wno-int-conversion -Wno-incompatible-function-pointer-types -Wno-incompatible-pointer-types" \
+  # The bundled GNU termcap is what Android needs; on macOS link the system
+  # ncurses like a normal Bash build (the SDK's <termcap.h> hides readline's
+  # BC/UP definitions, which breaks linking against the bundled termcap).
+  local termcap_cache=(bash_cv_termcap_lib=gnutermcap)
+  [ "$(uname -s)" = Darwin ] && termcap_cache=()
+  env ${termcap_cache[@]+"${termcap_cache[@]}"} CFLAGS_FOR_BUILD="-std=gnu17" CFLAGS="-std=gnu17 -O2 -Wno-implicit-function-declaration -Wno-deprecated-non-prototype -Wno-parentheses -Wno-int-conversion -Wno-incompatible-function-pointer-types -Wno-incompatible-pointer-types" \
     ./configure "${COMMON_CONFIGURE[@]}" > "$STAGE/configure.log" 2>&1 \
     || { tail -30 "$STAGE/configure.log"; die "configure failed"; }
   log "compiling ($JOBS jobs)"
